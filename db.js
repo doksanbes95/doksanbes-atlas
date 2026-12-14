@@ -75,10 +75,53 @@ const DB = (() => {
     }));
   }
 
+  /* ---------- YEREL YEDAK AYNASI (localStorage) ----------
+     IndexedDB tarayıcı tarafından silinir/bozulursa veri kaybolmasın diye
+     her yazışma sonrası tüm tablolar aynalanır; bakir açılışta aynadan
+     geri yüklenir. (Aynı cihaz + aynı adres için ekstra güvence.) */
+  const MIRROR_KEY = "doksanbes-atlas-mirror";
+  let mirrorTimer = null;
+  function scheduleMirror() {
+    if (mirrorTimer) return;
+    mirrorTimer = setTimeout(() => { mirrorTimer = null; writeMirror().catch(() => {}); }, 800);
+  }
+  async function writeMirror() {
+    try { localStorage.setItem(MIRROR_KEY, JSON.stringify(await exportData())); }
+    catch (e) { /* kota dolu olabilir — sessizce geç */ }
+  }
+  function clearMirror() {
+    if (mirrorTimer) { clearTimeout(mirrorTimer); mirrorTimer = null; }
+    try { localStorage.removeItem(MIRROR_KEY); } catch (e) {}
+  }
+  function mirrorInfo() {
+    try {
+      const raw = localStorage.getItem(MIRROR_KEY);
+      if (!raw) return null;
+      const p = JSON.parse(raw);
+      const rows = p.data ? Object.values(p.data).reduce((a, v) => a + (Array.isArray(v) ? v.length : 0), 0) : 0;
+      return { at: p.exportedAt || null, rows };
+    } catch (e) { return null; }
+  }
+  async function restoreFromMirror() {
+    try {
+      const raw = localStorage.getItem(MIRROR_KEY);
+      if (!raw) return false;
+      const pack = JSON.parse(raw);
+      if (!pack || pack.app !== "doksanbes" || !pack.data) return false;
+      const rows = Object.values(pack.data).reduce((a, v) => a + (Array.isArray(v) ? v.length : 0), 0);
+      if (!rows) return false; /* boş ayna geri yüklenmez */
+      await importData(pack, "replace");
+      return true;
+    } catch (e) { return false; }
+  }
+
   const getAll = store => tx(store, "readonly", s => s.getAll());
-  const put = (store, val) => tx(store, "readwrite", s => s.put(val));
-  const del = (store, key) => tx(store, "readwrite", s => s.delete(key));
-  const clear = store => tx(store, "readwrite", s => s.clear());
+  const put = (store, val) => tx(store, "readwrite", s => s.put(val))
+    .then(r => { scheduleMirror(); return r; });
+  const del = (store, key) => tx(store, "readwrite", s => s.delete(key))
+    .then(r => { scheduleMirror(); return r; });
+  const clear = store => tx(store, "readwrite", s => s.clear())
+    .then(r => { scheduleMirror(); return r; });
 
   /* ---------- ayarlar ---------- */
   async function getSetting(key, fallback = null) {
@@ -340,8 +383,14 @@ const DB = (() => {
 
   async function ensureSeed() {
     const seeded = await getSetting("seeded", false);
-    if (seeded) return;
-    await insertSeed(seedData());
+    if (!seeded) {
+      /* Bakir veritabanı: önce yerel aynadan kurtar, yoksa demo yükle */
+      if (await restoreFromMirror()) return;
+      await insertSeed(seedData());
+      return;
+    }
+    /* Kayıtlı veri var ama ayna yoksa (ilk açılış) temel ayna oluştur */
+    if (!mirrorInfo()) scheduleMirror();
   }
 
   async function insertSeed(data) {
@@ -362,6 +411,7 @@ const DB = (() => {
       (data.events || []).forEach(e => st("events").put(e));
       t.oncomplete = res; t.onerror = () => rej(t.error);
     });
+    scheduleMirror();
   }
 
   /* Demo verilerini yeniden yükle — sabit ID'lerle put ettiği için
@@ -835,11 +885,12 @@ const DB = (() => {
     });
     await setSetting("seeded", true);
     await log("backup", "Tüm veriler silindi");
+    clearMirror(); /* silme işlemi aynada yaşamasın */
   }
 
   return {
     open, ensureSeed, reseed,
-    exportData, importData, getLogs, wipeAll,
+    exportData, importData, getLogs, wipeAll, mirrorInfo,
     getMatches, getPredictions, getAllPredictions, getFavorites, getNotifications, getHistory,
     saveMatch, deleteMatch, setPublish, setResult, savePredictionsFor,
     getEvents, getJoins, saveEvent, deleteEvent, setEventOpen, settleEventStep,

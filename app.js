@@ -1588,6 +1588,20 @@ async function renderData() {
   $("#logList").innerHTML = logs.length ? logs.slice(0, 40).map(l => `
     <div class="logrow"><time>${fmtAt(l.at)}</time><span class="lg">${esc(l.action)}</span><span>${esc(l.detail)}</span></div>`).join("")
     : `<div class="muted">Kayıt yok.</div>`;
+
+  /* yerel otomatik yedek (ayna) durumu */
+  const mi = DB.mirrorInfo ? DB.mirrorInfo() : null;
+  const el = $("#mirrorInfo");
+  if (el) {
+    if (mi && mi.rows) {
+      el.hidden = false;
+      el.innerHTML = `<div>🔒 <b>Otomatik yerel yedek güncel</b> · ${mi.rows} kayıt · ${esc(fmtAt(new Date(mi.at).getTime()))}</div>
+        <div class="muted">Veriler bu cihazda saklanır; veritabanı beklenmedik şekilde silinirse açılışta bu aynadan otomatik kurtarılır.</div>`;
+    } else {
+      el.hidden = false;
+      el.innerHTML = `<div class="muted">Otomatik yerel yedek henüz oluşmadı — bir kayıt eklediğinde otomatik başlar.</div>`;
+    }
+  }
 }
 
 function bindData() {
