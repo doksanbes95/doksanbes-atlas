@@ -284,6 +284,9 @@ async function updateBalances() {
 async function enterApp() {
   $("#login").hidden = true;
   $("#app").hidden = false;
+  /* test adresi uyarısı — verilerin nereye yazıldığı karışmasın */
+  if (location.hostname === "localhost" || location.hostname === "127.0.0.1")
+    $("#devBadge").hidden = false;
   $("#userName").textContent = CREDS.user;
   await updateBalances();
   await renderNotifications();
